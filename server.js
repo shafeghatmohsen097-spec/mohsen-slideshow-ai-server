@@ -7,7 +7,7 @@ app.use(express.json({ limit: "12mb" }));
 const PORT = Number(process.env.PORT || 8080);
 const OLLAMA_URL = (process.env.OLLAMA_URL || "http://127.0.0.1:11434").replace(/\/$/, "");
 const OLLAMA_MODEL = process.env.OLLAMA_MODEL || "qwen2.5:3b";
-const SD_API_URL = (process.env.SD_API_URL || "undefined").replace(/\/$/, "");
+const SD_API_URL = (process.env.SD_API_URL || "http://127.0.0.1:7860").replace(/\/$/, "");
 const ALLOWED_ORIGIN = process.env.ALLOWED_ORIGIN || "*";
 const REQUEST_TIMEOUT_MS = Math.max(10000, Number(process.env.REQUEST_TIMEOUT_MS || 180000));
 
