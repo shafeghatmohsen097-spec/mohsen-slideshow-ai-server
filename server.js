@@ -40,6 +40,15 @@ function cleanText(value, max = 500) {
   return typeof value === "string" ? value.replace(/[\u0000-\u001f]/g, " ").trim().slice(0, max) : "";
 }
 
+function imageDataUrl(image) {
+  if (typeof image !== "string" || !image) return "";
+  if (image.startsWith("data:image/")) return image;
+  const mime = image.startsWith("/9j/") ? "image/jpeg"
+    : image.startsWith("UklGR") ? "image/webp"
+    : "image/png";
+  return "data:" + mime + ";base64," + image;
+}
+
 async function fetchWithTimeout(url, options = {}) {
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
@@ -248,7 +257,7 @@ app.post("/api/generate-image", async (req, res) => {
       const result = await runCloudflareImage(CF_IMAGE_MODEL, prompt, 512, 512);
       const image = result.image || result.data?.[0];
       if (!image) return res.status(502).json({ error: "مدل تصویر خروجی تصویری برنگرداند." });
-      res.json({ success: true, image: `data:image/png;base64,${image}` });
+      res.json({ success: true, image: imageDataUrl(image) });
     } else {
       const response = await fetchWithTimeout(`${SD_API_URL}/sdapi/v1/txt2img`, {
         method: "POST", headers: { "Content-Type": "application/json" },
@@ -257,7 +266,7 @@ app.post("/api/generate-image", async (req, res) => {
       if (!response.ok) return res.status(502).json({ error: "موتور تصویر پاسخ مناسبی نداد." });
       const data = await response.json();
       if (!data.images?.[0]) return res.status(502).json({ error: "تصویری برنگشت." });
-      res.json({ success: true, image: `data:image/png;base64,${data.images[0]}` });
+      res.json({ success: true, image: imageDataUrl(data.images[0]) });
     }
   } catch (error) {
     console.error("Image generation failed:", error.message);
