@@ -70,7 +70,7 @@ Copy `.env.example` to `.env` before editing it. Restart the app after changing 
 - `GET /` — local Persian web interface.
 - `GET /api/health` — checks the local API and FFmpeg.
 - `POST /api/storyboard` — generates scenes using configured Cloudflare AI or local Ollama.
-- `POST /api/generate-image` — generates an image using configured Cloudflare AI or a local Stable Diffusion WebUI API.
+- `POST /api/generate-image` — generates an image using FLUX.1 Schnell (four inference steps) through configured Cloudflare AI, or a local Stable Diffusion WebUI API.
 - `POST /api/render-video` — renders a short MP4 on your computer using FFmpeg.
 
 The MP4 renderer currently creates text-based motion slides. It is **not** a generative text-to-video model and does not automatically place generated scene images inside the MP4.
