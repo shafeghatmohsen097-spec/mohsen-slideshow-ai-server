@@ -37,9 +37,40 @@ async function fetchWithTimeout(url, options = {}) {
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
   try {
-    return await fetch(url, { ...options, signal: controller.signal });
-  } finally {
+    const response = await fetch(url, { ...options, signal: controller.signal });
+    if (!response.body) {
+      clearTimeout(timeout);
+      return response;
+    }
+    const reader = response.body.getReader();
+    const timedBody = new ReadableStream({
+      async pull(streamController) {
+        try {
+          const { done, value } = await reader.read();
+          if (done) {
+            clearTimeout(timeout);
+            streamController.close();
+          } else {
+            streamController.enqueue(value);
+          }
+        } catch (error) {
+          clearTimeout(timeout);
+          streamController.error(error);
+        }
+      },
+      async cancel(reason) {
+        clearTimeout(timeout);
+        await reader.cancel(reason);
+      }
+    });
+    return new Response(timedBody, {
+      status: response.status,
+      statusText: response.statusText,
+      headers: response.headers
+    });
+  } catch (error) {
     clearTimeout(timeout);
+    throw error;
   }
 }
 
