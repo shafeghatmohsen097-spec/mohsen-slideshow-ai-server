@@ -132,14 +132,29 @@ async function runCloudflareImage(model, prompt, width = 512, height = 512) {
     method: "POST",
     headers: {
       "Authorization": `Bearer ${CF_API_TOKEN}`,
-      "Content-Type": "application/json"
+      "Content-Type": "application/json",
+      "Accept": "image/png"
     },
-    body: JSON.stringify({ prompt, steps: 4 })
+    body: JSON.stringify({ prompt, width, height, steps: 4 })
   });
-  const data = await response.json().catch(() => ({}));
-  if (!response.ok || data.success === false) {
-    const message = data.errors?.[0]?.message || `Cloudflare image model returned HTTP ${response.status}`;
+  if (!response.ok) {
+    const errorBody = await response.text().catch(() => "");
+    let message = `Cloudflare image model returned HTTP ${response.status}`;
+    try {
+      const errorData = JSON.parse(errorBody);
+      message = errorData.errors?.[0]?.message || message;
+    } catch {}
     throw new Error(message);
+  }
+  const contentType = response.headers.get("content-type") || "";
+  if (contentType.startsWith("image/")) {
+    const bytes = Buffer.from(await response.arrayBuffer());
+    if (!bytes.length) throw new Error("Cloudflare returned an empty image");
+    return { image: bytes.toString("base64"), mimeType: contentType.split(";")[0] };
+  }
+  const data = await response.json().catch(() => ({}));
+  if (data.success === false) {
+    throw new Error(data.errors?.[0]?.message || "Cloudflare image generation failed");
   }
   return data.result ?? data;
 }
