@@ -296,7 +296,7 @@ app.post("/api/generate-image", async (req, res) => {
   if (!prompt) return res.status(400).json({ error: "پرامپت تصویر خالی است." });
   try {
     // Use the already-working VORTEX image engine as the primary provider.
-    const vortexResponse = await fetchWithTimeout("https://vortex-ai-server.onrender.com/api/image", {
+    const vortexResponse = await fetchWithTimeout("https://vortex-ai-engine.onrender.com/api/image", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ prompt })
