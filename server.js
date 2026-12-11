@@ -20,7 +20,7 @@ const CF_ACCOUNT_ID = process.env.CF_ACCOUNT_ID || "";
 const CF_API_TOKEN = process.env.CF_API_TOKEN || "";
 const CF_TEXT_MODEL = process.env.CF_TEXT_MODEL || "@cf/zai-org/glm-4.7-flash";
 const CF_TEXT_FALLBACK_MODEL = process.env.CF_TEXT_FALLBACK_MODEL || "@cf/meta/llama-3.3-70b-instruct-fp8-fast";
-const CF_IMAGE_MODEL = process.env.CF_IMAGE_MODEL || "@cf/black-forest-labs/flux-2-klein-4b";
+const CF_IMAGE_MODEL = process.env.CF_IMAGE_MODEL || "@cf/black-forest-labs/flux-1-schnell";
 const cloudflareConfigured = Boolean(CF_ACCOUNT_ID && CF_API_TOKEN);
 const ALLOWED_ORIGIN = process.env.ALLOWED_ORIGIN || "*";
 const REQUEST_TIMEOUT_MS = Math.max(10000, Number(process.env.REQUEST_TIMEOUT_MS || 180000));
@@ -100,14 +100,13 @@ async function runCloudflareAI(model, input) {
 async function runCloudflareImage(model, prompt, width = 512, height = 512) {
   if (!cloudflareConfigured) throw new Error("Cloudflare Workers AI is not configured");
   const url = `https://api.cloudflare.com/client/v4/accounts/${CF_ACCOUNT_ID}/ai/run/${model}`;
-  const form = new FormData();
-  form.append("prompt", prompt);
-  form.append("width", String(width));
-  form.append("height", String(height));
   const response = await fetchWithTimeout(url, {
     method: "POST",
-    headers: { "Authorization": `Bearer ${CF_API_TOKEN}` },
-    body: form
+    headers: {
+      "Authorization": `Bearer ${CF_API_TOKEN}`,
+      "Content-Type": "application/json"
+    },
+    body: JSON.stringify({ prompt, steps: 4, width, height })
   });
   const data = await response.json().catch(() => ({}));
   if (!response.ok || data.success === false) {
