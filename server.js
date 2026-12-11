@@ -12,6 +12,11 @@ const PORT = Number(process.env.PORT || 8080);
 const OLLAMA_URL = (process.env.OLLAMA_URL || "").replace(/\/$/, "");
 const OLLAMA_MODEL = process.env.OLLAMA_MODEL || "qwen2.5:3b";
 const SD_API_URL = (process.env.SD_API_URL || "").replace(/\/$/, "");
+const CF_ACCOUNT_ID = process.env.CF_ACCOUNT_ID || "";
+const CF_API_TOKEN = process.env.CF_API_TOKEN || "";
+const CF_TEXT_MODEL = process.env.CF_TEXT_MODEL || "@cf/zai-org/glm-4.7-flash";
+const CF_IMAGE_MODEL = process.env.CF_IMAGE_MODEL || "@cf/black-forest-labs/flux-2-klein-4b";
+const cloudflareConfigured = Boolean(CF_ACCOUNT_ID && CF_API_TOKEN);
 const ALLOWED_ORIGIN = process.env.ALLOWED_ORIGIN || "*";
 const REQUEST_TIMEOUT_MS = Math.max(10000, Number(process.env.REQUEST_TIMEOUT_MS || 60000));
 const renderHits = new Map();
@@ -36,6 +41,22 @@ async function fetchWithTimeout(url, options = {}) {
   } finally {
     clearTimeout(timeout);
   }
+}
+
+async function runCloudflareAI(model, input) {
+  if (!cloudflareConfigured) throw new Error("Cloudflare Workers AI is not configured");
+  const url = `https://api.cloudflare.com/client/v4/accounts/${CF_ACCOUNT_ID}/ai/run/${model}`;
+  const response = await fetchWithTimeout(url, {
+    method: "POST",
+    headers: { "Authorization": `Bearer ${CF_API_TOKEN}`, "Content-Type": "application/json" },
+    body: JSON.stringify(input)
+  });
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok || data.success === false) {
+    const message = data.errors?.[0]?.message || `Cloudflare AI returned HTTP ${response.status}`;
+    throw new Error(message);
+  }
+  return data.result ?? data;
 }
 
 function run(command, args, timeoutMs = 90000) {
@@ -69,9 +90,9 @@ app.get("/api/health", async (_req, res) => {
     status: "online",
     videoEngine: "cpu-motion-renderer",
     ffmpeg: "checking",
-    textEngine: OLLAMA_URL ? "configured_not_checked" : "not_configured",
-    imageEngine: SD_API_URL ? "configured_not_checked" : "not_configured",
-    models: { text: OLLAMA_MODEL }
+    textEngine: cloudflareConfigured ? "cloudflare_configured" : (OLLAMA_URL ? "configured_not_checked" : "not_configured"),
+    imageEngine: cloudflareConfigured ? "cloudflare_configured" : (SD_API_URL ? "configured_not_checked" : "not_configured"),
+    models: { text: cloudflareConfigured ? CF_TEXT_MODEL : OLLAMA_MODEL, image: cloudflareConfigured ? CF_IMAGE_MODEL : null }
   };
   try {
     await run("ffmpeg", ["-version"], 5000);
@@ -83,7 +104,7 @@ app.get("/api/health", async (_req, res) => {
 });
 
 app.post("/api/storyboard", async (req, res) => {
-  if (!OLLAMA_URL) return res.status(503).json({ error: "موتور متن تنظیم نشده است.", hint: "برای فعال‌سازی، یک سرویس Ollama جداگانه لازم است." });
+  if (!cloudflareConfigured && !OLLAMA_URL) return res.status(503).json({ error: "موتور متن تنظیم نشده است.", hint: "توکن Cloudflare Workers AI و شناسه حساب را در متغیرهای محیطی Render تنظیم کنید." });
   const topic = cleanText(req.body?.topic || req.body?.prompt, 1200);
   const count = Math.min(8, Math.max(2, Number(req.body?.count || 6)));
   const style = cleanText(req.body?.style || "cinematic", 120);
@@ -91,35 +112,59 @@ app.post("/api/storyboard", async (req, res) => {
   if (!topic) return res.status(400).json({ error: "موضوع اسلایدشو را وارد کنید." });
   const prompt = `Create a coherent slideshow storyboard. Topic: ${topic}. Style: ${style}. Scenes: ${count}. Language: ${language}. Return only JSON: {"title":"...","scenes":[{"title":"...","description":"...","image_prompt":"...","duration":3}]}`;
   try {
-    const response = await fetchWithTimeout(`${OLLAMA_URL}/api/generate`, {
-      method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ model: OLLAMA_MODEL, prompt, stream: false, format: "json" })
-    });
-    if (!response.ok) return res.status(502).json({ error: "موتور متن پاسخ مناسبی نداد." });
-    const data = await response.json();
-    const storyboard = JSON.parse(data.response || "{}");
+    let raw;
+    if (cloudflareConfigured) {
+      const result = await runCloudflareAI(CF_TEXT_MODEL, {
+        messages: [
+          { role: "system", content: "You create concise, coherent video storyboards. Return valid JSON only, with no markdown." },
+          { role: "user", content: prompt }
+        ],
+        max_tokens: 1800,
+        temperature: 0.7
+      });
+      raw = result.response || result.output_text || "";
+    } else {
+      const response = await fetchWithTimeout(`${OLLAMA_URL}/api/generate`, {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ model: OLLAMA_MODEL, prompt, stream: false, format: "json" })
+      });
+      if (!response.ok) return res.status(502).json({ error: "موتور متن پاسخ مناسبی نداد." });
+      const data = await response.json();
+      raw = data.response || "";
+    }
+    const cleaned = raw.replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/, "");
+    const storyboard = JSON.parse(cleaned || "{}");
     if (!Array.isArray(storyboard.scenes) || !storyboard.scenes.length) return res.status(502).json({ error: "مدل صحنه‌ای تولید نکرد." });
     res.json({ success: true, ...storyboard });
-  } catch {
-    res.status(503).json({ error: "اتصال به موتور متن برقرار نشد." });
+  } catch (error) {
+    console.error("Storyboard failed:", error.message);
+    res.status(503).json({ error: "تولید متن ناموفق بود. تنظیمات مدل یا سهمیه Cloudflare را بررسی کنید." });
   }
 });
 
 app.post("/api/generate-image", async (req, res) => {
-  if (!SD_API_URL) return res.status(503).json({ error: "موتور تصویر تنظیم نشده است." });
+  if (!cloudflareConfigured && !SD_API_URL) return res.status(503).json({ error: "موتور تصویر تنظیم نشده است.", hint: "توکن Cloudflare Workers AI و شناسه حساب را در متغیرهای محیطی Render تنظیم کنید." });
   const prompt = cleanText(req.body?.prompt, 2000);
   if (!prompt) return res.status(400).json({ error: "پرامپت تصویر خالی است." });
   try {
-    const response = await fetchWithTimeout(`${SD_API_URL}/sdapi/v1/txt2img`, {
-      method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ prompt, width: 512, height: 512, steps: 10, batch_size: 1 })
-    });
-    if (!response.ok) return res.status(502).json({ error: "موتور تصویر پاسخ مناسبی نداد." });
-    const data = await response.json();
-    if (!data.images?.[0]) return res.status(502).json({ error: "تصویری برنگشت." });
-    res.json({ success: true, image: `data:image/png;base64,${data.images[0]}` });
-  } catch {
-    res.status(503).json({ error: "اتصال به موتور تصویر برقرار نشد." });
+    if (cloudflareConfigured) {
+      const result = await runCloudflareAI(CF_IMAGE_MODEL, { prompt, width: 512, height: 512 });
+      const image = result.image || result.data?.[0];
+      if (!image) return res.status(502).json({ error: "مدل تصویر خروجی تصویری برنگرداند." });
+      res.json({ success: true, image: `data:image/png;base64,${image}` });
+    } else {
+      const response = await fetchWithTimeout(`${SD_API_URL}/sdapi/v1/txt2img`, {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ prompt, width: 512, height: 512, steps: 10, batch_size: 1 })
+      });
+      if (!response.ok) return res.status(502).json({ error: "موتور تصویر پاسخ مناسبی نداد." });
+      const data = await response.json();
+      if (!data.images?.[0]) return res.status(502).json({ error: "تصویری برنگشت." });
+      res.json({ success: true, image: `data:image/png;base64,${data.images[0]}` });
+    }
+  } catch (error) {
+    console.error("Image generation failed:", error.message);
+    res.status(503).json({ error: "تولید تصویر ناموفق بود. تنظیمات مدل یا سهمیه Cloudflare را بررسی کنید." });
   }
 });
 
