@@ -37,7 +37,7 @@ def main():
     loader = DataLoader(
         train_set, batch_size=tcfg["batch_size"], shuffle=True,
         num_workers=tcfg["num_workers"], pin_memory=(device.type == "cuda"),
-        drop_last=True,
+        drop_last=False,
     )
     model = TextVideoDenoiser(**mcfg).to(device)
     optimizer = torch.optim.AdamW(
