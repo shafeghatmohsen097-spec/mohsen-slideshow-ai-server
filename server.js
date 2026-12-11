@@ -1,5 +1,6 @@
 import "dotenv/config";
 import express from "express";
+import { jsonrepair } from "jsonrepair";
 import { spawn } from "node:child_process";
 import { mkdtemp, writeFile, readFile, rm } from "node:fs/promises";
 import os from "node:os";
@@ -52,7 +53,8 @@ function parseStoryboardJson(value) {
   const end = text.lastIndexOf("}");
   const objectText = start >= 0 && end > start ? text.slice(start, end + 1) : text;
   try { return JSON.parse(objectText); } catch (firstError) {
-    // Recover common model formatting mistakes without changing quoted text.
+    // Repair common LLM JSON mistakes: missing commas, quotes, brackets and fences.
+    try { return JSON.parse(jsonrepair(objectText)); } catch {}
     let repaired = objectText.replace(/,\s*([}\]])/g, "$1");
     repaired = repaired.replace(/}\s*{/g, "},{").replace(/]\s*\[/g, "],[");
     try { return JSON.parse(repaired); } catch { throw firstError; }
