@@ -1,48 +1,84 @@
-# Mohsen CPU Video Engine
+# MOHSEN AI Slideshow Studio
 
-A lightweight Node.js API designed for Docker deployment on Render.
+A local-first slideshow maker. You can download the complete repository and run it on your own Windows, Linux, or macOS computer. **A Render or other hosted server is not required.**
 
-## What works on a small CPU instance
+## Quick start on Windows
 
-- `GET /` — service information.
-- `GET /api/health` — checks the API and FFmpeg availability.
-- `POST /api/render-video` — renders a short 480x854 MP4 from 2–6 text scenes using FFmpeg on CPU.
+1. Download the repository ZIP: [Download ZIP](https://github.com/shafeghatmohsen097-spec/mohsen-slideshow-ai-server/archive/refs/heads/main.zip)
+2. Extract the ZIP to a normal folder.
+3. If Node.js 20+ and FFmpeg are not installed, double-click `INSTALL-WINDOWS.bat`.
+4. Double-click `START-WINDOWS.bat`.
+5. Open [http://localhost:8080](http://localhost:8080) if the browser does not open automatically.
+6. Keep the black terminal window open while using the app. Press Ctrl+C in that window to stop it.
 
-The renderer creates template-based motion slides. It is **not** a generative text-to-video model and does not generate AI images.
+The first start installs the Node.js packages automatically. You only need to install them once.
 
-## Optional external engines
+## Windows requirements
 
-- `OLLAMA_URL` and `OLLAMA_MODEL` enable the storyboard endpoint when a separately hosted Ollama server is reachable.
-- `SD_API_URL` enables image generation when a separately hosted Stable Diffusion WebUI API is reachable.
-- These services are not included in the free Render container.
+- Node.js 20 or newer
+- FFmpeg (required for MP4 rendering)
+- Internet access for the first dependency installation
 
-## Render deployment
+The installer uses Windows Package Manager (winget). If winget is unavailable, install [Node.js](https://nodejs.org/) and [FFmpeg](https://ffmpeg.org/download.html) manually, then run `START-WINDOWS.bat`.
 
-- Runtime: Docker
-- Branch: `main`
-- Region: Oregon (or the region nearest your users)
-- Root Directory: leave empty
-- Instance: Free
-- Environment variables: none required for the CPU renderer
+## Linux and macOS
 
-After deployment, test `/api/health`.
+Install Node.js 20+ and FFmpeg, then run:
 
-## Render a video
-
-Send JSON to `POST /api/render-video`:
-
-```json
-{
-  "scenes": [
-    { "title": "The Beginning", "description": "A new idea takes shape" },
-    { "title": "The Process", "description": "Scenes move into place" },
-    { "title": "The Result", "description": "A finished story" }
-  ]
-}
+```bash
+chmod +x start-linux-macos.sh
+./start-linux-macos.sh
 ```
 
-The response is an MP4 file. The endpoint limits requests to two renders per minute per IP and accepts at most six scenes. Free Render resources are very limited, so longer or concurrent renders may fail or be slow.
+Open http://localhost:8080.
 
-## Important limitations
+## AI engines: local or cloud
 
-Render's free instance has very limited CPU and memory. It is suitable only for short tests. It cannot practically train or run a modern diffusion video model. The research model under `training/` is separate and is not loaded by this API.
+The user interface and video renderer run on your computer. AI generation is a separate optional component:
+
+### Fully local text generation
+
+1. Install [Ollama](https://ollama.com/).
+2. Download a small model, for example: `ollama pull qwen2.5:3b`.
+3. Open the `.env` file and set:
+
+```env
+OLLAMA_URL=http://127.0.0.1:11434
+OLLAMA_MODEL=qwen2.5:3b
+```
+
+Ollama must be running while you generate storyboards.
+
+### Fully local image generation
+
+Install a local Stable Diffusion WebUI that exposes its API, enable its API option, then set:
+
+```env
+SD_API_URL=http://127.0.0.1:7860
+```
+
+Image generation depends on your computer's hardware and the local image model you install.
+
+### Optional Cloudflare Workers AI
+
+You can instead set `CF_ACCOUNT_ID` and `CF_API_TOKEN` in `.env`. The token stays on your computer and must never be committed to GitHub. The included `.gitignore` excludes `.env`.
+
+Copy `.env.example` to `.env` before editing it. Restart the app after changing environment settings.
+
+## What runs locally
+
+- `GET /` — local Persian web interface.
+- `GET /api/health` — checks the local API and FFmpeg.
+- `POST /api/storyboard` — generates scenes using configured Cloudflare AI or local Ollama.
+- `POST /api/generate-image` — generates an image using configured Cloudflare AI or a local Stable Diffusion WebUI API.
+- `POST /api/render-video` — renders a short MP4 on your computer using FFmpeg.
+
+The MP4 renderer currently creates text-based motion slides. It is **not** a generative text-to-video model and does not automatically place generated scene images inside the MP4.
+
+## Important notes
+
+- "No hosted server" means the app runs locally. A small local Node.js process still needs to run while the browser interface is open.
+- MP4 rendering can work locally without any AI account or API key, as long as FFmpeg is installed.
+- Text and image generation work without cloud services only after you install and configure the corresponding local AI engines.
+- The research/training code in `training/` is experimental and is not loaded by the slideshow app.
+- Never upload your personal `.env` file or API tokens to GitHub.
