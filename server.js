@@ -292,28 +292,42 @@ app.post("/api/storyboard", async (req, res) => {
 });
 
 app.post("/api/generate-image", async (req, res) => {
-  if (!cloudflareConfigured && !SD_API_URL) return res.status(503).json({ error: "موتور تصویر تنظیم نشده است.", hint: "توکن Cloudflare Workers AI و شناسه حساب را در متغیرهای محیطی Render تنظیم کنید." });
   const prompt = cleanText(req.body?.prompt, 2000);
   if (!prompt) return res.status(400).json({ error: "پرامپت تصویر خالی است." });
   try {
+    // Use the already-working VORTEX image engine as the primary provider.
+    const vortexResponse = await fetchWithTimeout("https://vortex-ai-server.onrender.com/api/image", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ prompt })
+    });
+    const vortexData = await vortexResponse.json().catch(() => ({}));
+    if (vortexResponse.ok && vortexData.success && vortexData.image) {
+      return res.json({ success: true, image: vortexData.image, model: vortexData.model || "VORTEX AI / FLUX Schnell" });
+    }
+    console.warn("VORTEX image engine unavailable; checking configured fallback:", cleanText(vortexData.error || "", 300));
+    if (!cloudflareConfigured && !SD_API_URL) {
+      return res.status(vortexResponse.status || 502).json({
+        error: vortexData.error || "موتور تصویر VORTEX در دسترس نیست."
+      });
+    }
     if (cloudflareConfigured) {
       const result = await runCloudflareImage(CF_IMAGE_MODEL, prompt, 512, 512);
       const image = result.image || result.data?.[0];
       if (!image) return res.status(502).json({ error: "مدل تصویر خروجی تصویری برنگرداند." });
-      res.json({ success: true, image: imageDataUrl(image) });
-    } else {
-      const response = await fetchWithTimeout(`${SD_API_URL}/sdapi/v1/txt2img`, {
-        method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ prompt, width: 512, height: 512, steps: 10, batch_size: 1 })
-      });
-      if (!response.ok) return res.status(502).json({ error: "موتور تصویر پاسخ مناسبی نداد." });
-      const data = await response.json();
-      if (!data.images?.[0]) return res.status(502).json({ error: "تصویری برنگشت." });
-      res.json({ success: true, image: imageDataUrl(data.images[0]) });
+      return res.json({ success: true, image: imageDataUrl(image), model: CF_IMAGE_MODEL });
     }
+    const response = await fetchWithTimeout(`${SD_API_URL}/sdapi/v1/txt2img`, {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ prompt, width: 512, height: 512, steps: 10, batch_size: 1 })
+    });
+    if (!response.ok) return res.status(502).json({ error: "موتور تصویر پاسخ مناسبی نداد." });
+    const data = await response.json();
+    if (!data.images?.[0]) return res.status(502).json({ error: "تصویری برنگشت." });
+    return res.json({ success: true, image: imageDataUrl(data.images[0]) });
   } catch (error) {
     console.error("Image generation failed:", error.message);
-    res.status(503).json({ error: "تولید تصویر ناموفق بود. تنظیمات مدل یا سهمیه Cloudflare را بررسی کنید." });
+    res.status(503).json({ error: "ارتباط با موتور تصویر VORTEX ناموفق بود.", detail: cleanText(error.message, 400) });
   }
 });
 
