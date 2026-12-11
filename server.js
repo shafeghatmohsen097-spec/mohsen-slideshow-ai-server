@@ -106,7 +106,7 @@ async function runCloudflareImage(model, prompt, width = 512, height = 512) {
       "Authorization": `Bearer ${CF_API_TOKEN}`,
       "Content-Type": "application/json"
     },
-    body: JSON.stringify({ prompt, steps: 4, width, height })
+    body: JSON.stringify({ prompt, steps: 4 })
   });
   const data = await response.json().catch(() => ({}));
   if (!response.ok || data.success === false) {
