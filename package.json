@@ -1,8 +1,8 @@
 {
   "name": "mohsen-slideshow-ai-server",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "private": true,
-  "description": "Self-hosted AI backend for Mohsen AI Slideshow Studio",
+  "description": "Local-first AI slideshow studio with optional Cloudflare, Ollama and Stable Diffusion engines",
   "type": "module",
   "scripts": {
     "start": "node server.js"
@@ -11,6 +11,7 @@
     "node": ">=20"
   },
   "dependencies": {
+    "dotenv": "^16.4.7",
     "express": "^4.21.2"
   }
 }
