@@ -40,6 +40,25 @@ function cleanText(value, max = 500) {
   return typeof value === "string" ? value.replace(/[\u0000-\u001f]/g, " ").trim().slice(0, max) : "";
 }
 
+function extractModelText(result) {
+  if (typeof result === "string") return result;
+  return result?.response || result?.output_text || result?.choices?.[0]?.message?.content
+    || result?.choices?.[0]?.text || result?.message?.content || result?.content || "";
+}
+
+function parseStoryboardJson(value) {
+  const text = String(value || "").replace(/^\uFEFF/, "").replace(/^\s*```(?:json)?\s*/i, "").replace(/\s*```\s*$/, "").trim();
+  const start = text.indexOf("{");
+  const end = text.lastIndexOf("}");
+  const objectText = start >= 0 && end > start ? text.slice(start, end + 1) : text;
+  try { return JSON.parse(objectText); } catch (firstError) {
+    // Recover common model formatting mistakes without changing quoted text.
+    let repaired = objectText.replace(/,\s*([}\]])/g, "$1");
+    repaired = repaired.replace(/}\s*{/g, "},{").replace(/]\s*\[/g, "],[");
+    try { return JSON.parse(repaired); } catch { throw firstError; }
+  }
+}
+
 function imageDataUrl(image) {
   if (typeof image !== "string" || !image) return "";
   if (image.startsWith("data:image/")) return image;
@@ -213,20 +232,27 @@ app.post("/api/storyboard", async (req, res) => {
       const data = await response.json();
       raw = data.response || "";
     }
-    const direct = raw && typeof raw === "object" ? raw : null;
-    const textOutput = typeof raw === "string" ? raw : JSON.stringify(raw ?? "");
-    const cleaned = textOutput.replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/, "").trim();
-    const jsonStart = cleaned.indexOf("{");
-    const jsonEnd = cleaned.lastIndexOf("}");
-    const jsonText = jsonStart >= 0 && jsonEnd > jsonStart ? cleaned.slice(jsonStart, jsonEnd + 1) : cleaned;
+    let direct = raw && typeof raw === "object" ? raw : null;
+    let textOutput = typeof raw === "string" ? raw : JSON.stringify(raw ?? "");
     let storyboard = direct || {};
     if (!Array.isArray(storyboard.scenes) && !Array.isArray(storyboard.slides) && !Array.isArray(storyboard.shots)) {
-      try { storyboard = JSON.parse(jsonText || "{}"); }
-      catch (parseError) {
-        const arrayStart = cleaned.indexOf("[");
-        const arrayEnd = cleaned.lastIndexOf("]");
-        if (arrayStart >= 0 && arrayEnd > arrayStart) storyboard = { scenes: JSON.parse(cleaned.slice(arrayStart, arrayEnd + 1)) };
-        else throw parseError;
+      try {
+        storyboard = parseStoryboardJson(textOutput);
+      } catch (parseError) {
+        if (!cloudflareConfigured) throw parseError;
+        console.warn("Storyboard JSON malformed; requesting one structured repair.");
+        const repairResult = await runCloudflareAI(CF_TEXT_MODEL, {
+          messages: [
+            { role: "system", content: "You are a JSON repair tool. Return valid JSON only. Preserve all scene content. Never add markdown or commentary." },
+            { role: "user", content: "Repair this malformed storyboard into valid JSON with exactly this schema: {\\"title\\":\\"...\\",\\"scenes\\":[{\\"title\\":\\"...\\",\\"description\\":\\"...\\",\\"image_prompt\\":\\"...\\",\\"duration\\":3}]}. Fix commas, quotes, brackets and truncation. Input:\\n" + textOutput.slice(0, 12000) }
+          ],
+          max_tokens: 1800,
+          temperature: 0
+        });
+        const repairedText = extractModelText(repairResult);
+        if (!repairedText) throw parseError;
+        textOutput = repairedText;
+        storyboard = parseStoryboardJson(repairedText);
       }
     }
     const sourceScenes = storyboard.scenes || storyboard.slides || storyboard.shots || storyboard.storyboard?.scenes || storyboard.data?.scenes;
