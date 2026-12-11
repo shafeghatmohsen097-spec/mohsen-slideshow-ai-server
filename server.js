@@ -59,6 +59,26 @@ async function runCloudflareAI(model, input) {
   return data.result ?? data;
 }
 
+async function runCloudflareImage(model, prompt, width = 512, height = 512) {
+  if (!cloudflareConfigured) throw new Error("Cloudflare Workers AI is not configured");
+  const url = `https://api.cloudflare.com/client/v4/accounts/${CF_ACCOUNT_ID}/ai/run/${model}`;
+  const form = new FormData();
+  form.append("prompt", prompt);
+  form.append("width", String(width));
+  form.append("height", String(height));
+  const response = await fetchWithTimeout(url, {
+    method: "POST",
+    headers: { "Authorization": `Bearer ${CF_API_TOKEN}` },
+    body: form
+  });
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok || data.success === false) {
+    const message = data.errors?.[0]?.message || `Cloudflare image model returned HTTP ${response.status}`;
+    throw new Error(message);
+  }
+  return data.result ?? data;
+}
+
 function run(command, args, timeoutMs = 90000) {
   return new Promise((resolve, reject) => {
     const child = spawn(command, args, { stdio: ["ignore", "ignore", "pipe"] });
@@ -158,7 +178,7 @@ app.post("/api/generate-image", async (req, res) => {
   if (!prompt) return res.status(400).json({ error: "پرامپت تصویر خالی است." });
   try {
     if (cloudflareConfigured) {
-      const result = await runCloudflareAI(CF_IMAGE_MODEL, { prompt, width: 512, height: 512 });
+      const result = await runCloudflareImage(CF_IMAGE_MODEL, prompt, 512, 512);
       const image = result.image || result.data?.[0];
       if (!image) return res.status(502).json({ error: "مدل تصویر خروجی تصویری برنگرداند." });
       res.json({ success: true, image: `data:image/png;base64,${image}` });
