@@ -21,17 +21,20 @@ def generate(model, prompt, config, device, sampling_steps=100):
         1, 3, dcfg["frames"], dcfg["height"], dcfg["width"], device=device
     )
     tokens = encode_caption(prompt, dcfg["text_length"]).unsqueeze(0).to(device)
-    times = torch.linspace(steps - 1, 0, sampling_steps, device=device).long().unique_consecutive()
+    # DDIM sampling supports fewer steps without pretending skipped steps are adjacent.
+    times = torch.linspace(steps - 1, 0, max(2, sampling_steps), device=device).long().unique_consecutive()
 
-    for t in times:
+    for index, t in enumerate(times):
         timestep = torch.full((1,), int(t.item()), device=device, dtype=torch.long)
-        beta = betas[t]
-        alpha = alphas[t]
         alpha_bar = alpha_bars[t]
         predicted_noise = model(video, timestep, tokens)
-        video = (video - beta / torch.sqrt(1.0 - alpha_bar) * predicted_noise) / torch.sqrt(alpha)
-        if t.item() > 0:
-            video = video + torch.sqrt(beta) * torch.randn_like(video)
+        predicted_clean = (video - torch.sqrt(1.0 - alpha_bar) * predicted_noise) / torch.sqrt(alpha_bar)
+        if index + 1 < len(times):
+            previous_t = times[index + 1]
+            previous_alpha_bar = alpha_bars[previous_t]
+            video = torch.sqrt(previous_alpha_bar) * predicted_clean + torch.sqrt(1.0 - previous_alpha_bar) * predicted_noise
+        else:
+            video = predicted_clean
 
     video = ((video.clamp(-1, 1) + 1) * 127.5).byte()
     return video[0].permute(1, 2, 3, 0).cpu().numpy()
