@@ -18,7 +18,7 @@ const CF_TEXT_MODEL = process.env.CF_TEXT_MODEL || "@cf/zai-org/glm-4.7-flash";
 const CF_IMAGE_MODEL = process.env.CF_IMAGE_MODEL || "@cf/black-forest-labs/flux-2-klein-4b";
 const cloudflareConfigured = Boolean(CF_ACCOUNT_ID && CF_API_TOKEN);
 const ALLOWED_ORIGIN = process.env.ALLOWED_ORIGIN || "*";
-const REQUEST_TIMEOUT_MS = Math.max(10000, Number(process.env.REQUEST_TIMEOUT_MS || 60000));
+const REQUEST_TIMEOUT_MS = Math.max(10000, Number(process.env.REQUEST_TIMEOUT_MS || 180000));
 const renderHits = new Map();
 
 app.use((req, res, next) => {
