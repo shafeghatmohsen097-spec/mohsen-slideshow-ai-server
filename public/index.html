@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="fa" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#100b1d">
+<title>MOHSEN AI Slideshow Studio</title>
+<style>
+:root{color-scheme:dark;--bg:#0b0814;--panel:#171126;--line:#302448;--purple:#8b5cf6;--cyan:#55d9ff;--muted:#aaa0bf}
+*{box-sizing:border-box}body{margin:0;background:radial-gradient(ellipse at 15% 0%,#241344 0,transparent 42%),var(--bg);color:#f7f3ff;font-family:Tahoma,Arial,sans-serif;min-height:100vh}
+main{max-width:980px;margin:auto;padding:28px 18px 60px}.top{display:flex;justify-content:space-between;align-items:center;gap:16px;flex-wrap:wrap}.brand{font-size:13px;letter-spacing:2px;color:#c4aaff}.pill{border:1px solid var(--line);border-radius:999px;padding:8px 12px;color:var(--muted);font-size:12px}
+h1{font-size:clamp(27px,5vw,43px);margin:35px 0 8px}.sub{color:var(--muted);line-height:1.9;margin:0 0 24px}
+.panel,.scene{background:linear-gradient(145deg,#1b1430,#120e1e);border:1px solid var(--line);border-radius:18px;padding:20px;margin:16px 0;box-shadow:0 12px 40px #0003}
+label{display:block;color:#d9cafa;font-size:13px;margin:14px 0 8px}input,textarea,select{width:100%;background:#0d0a16;color:#fff;border:1px solid #3a2b54;border-radius:11px;padding:13px;font:inherit;outline:none}textarea{min-height:92px;resize:vertical}input:focus,textarea:focus,select:focus{border-color:var(--purple)}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:12px}.actions{display:flex;gap:10px;flex-wrap:wrap;margin-top:18px}
+button{border:0;border-radius:11px;padding:12px 17px;font:inherit;font-weight:bold;cursor:pointer;background:linear-gradient(100deg,#7c3aed,#4f46e5);color:white}button.secondary{background:#282039;border:1px solid #493660}button:disabled{opacity:.5;cursor:wait}
+#status{padding:12px 14px;border-radius:12px;background:#171126;color:#d9cafa;margin:16px 0;min-height:44px;line-height:1.8}
+.scene h3{margin:0 0 8px}.scene p{color:#c5bdd4;line-height:1.8}.scene img{width:100%;max-width:320px;border-radius:12px;display:block;margin-top:12px;border:1px solid var(--line)}
+small,.hint{color:var(--muted);line-height:1.8}.hidden{display:none}.footer{color:#766c8d;text-align:center;font-size:12px;margin-top:35px}
+</style>
+</head>
+<body>
+<main>
+ <div class="top"><div class="brand">MOHSEN AI · LOCAL STUDIO</div><div class="pill" id="connection">در حال بررسی اتصال...</div></div>
+ <h1>استودیوی ساخت اسلایدشو</h1>
+ <p class="sub">سناریو بساز، برای صحنه‌ها تصویر تولید کن و خروجی MP4 بگیر. برنامه روی همین کامپیوتر اجرا می‌شود.</p>
+ <section class="panel">
+  <label for="topic">موضوع ویدیو</label>
+  <textarea id="topic" placeholder="مثلاً مراحل ساخت بستنی شکلاتی را توضیح بده..."></textarea>
+  <div class="grid">
+   <div><label for="count">تعداد صحنه</label><select id="count"><option>3</option><option selected>4</option><option>5</option><option>6</option><option>8</option></select></div>
+   <div><label for="style">سبک</label><select id="style"><option value="cinematic">سینمایی</option><option value="realistic">واقع‌گرایانه</option><option value="documentary">مستند</option><option value="anime">انیمه</option><option value="minimal">مینیمال</option></select></div>
+   <div><label for="language">زبان سناریو</label><select id="language"><option value="Persian">فارسی</option><option value="English">انگلیسی</option></select></div>
+  </div>
+  <div class="actions"><button id="make">ساخت سناریو</button><button class="secondary" id="render" disabled>ساخت و دانلود ویدیو MP4</button></div>
+  <p class="hint">تولید سناریو و تصویر به موتور محلی یا ابری نیاز دارد. رندر MP4 با FFmpeg روی همین سیستم انجام می‌شود.</p>
+ </section>
+ <div id="status">برای شروع، موضوع ویدیو را وارد کن.</div>
+ <section id="scenes"></section>
+ <div class="footer">MOHSEN AI · Local-first · No hosted server required</div>
+</main>
+<script>
+const $=id=>document.getElementById(id);
+let currentScenes=[];
+function status(message){$("status").textContent=message}
+async function check(){
+ try{const r=await fetch("/api/health");if(!r.ok)throw new Error();const d=await r.json();$("connection").textContent="برنامه محلی فعال · FFmpeg: "+d.ffmpeg}
+ catch{$("connection").textContent="اتصال محلی برقرار نیست"}
+}
+function showScenes(scenes){
+ const root=$("scenes");root.replaceChildren();
+ scenes.forEach((scene,i)=>{
+  const card=document.createElement("article");card.className="scene";
+  const h=document.createElement("h3");h.textContent=(i+1)+". "+(scene.title||"صحنه "+(i+1));
+  const p=document.createElement("p");p.textContent=scene.description||"";
+  const prompt=document.createElement("p");prompt.className="hint";prompt.textContent=scene.image_prompt||"";
+  const btn=document.createElement("button");btn.className="secondary";btn.textContent="تولید تصویر این صحنه";
+  const img=document.createElement("img");img.className="hidden";img.alt="تصویر تولیدشده";
+  btn.addEventListener("click",async()=>{
+   btn.disabled=true;status("در حال تولید تصویر صحنه "+(i+1)+"...");
+   try{const response=await fetch("/api/generate-image",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({prompt:scene.image_prompt||scene.description||scene.title})});
+    const data=await response.json();if(!response.ok||!data.success)throw new Error(data.detail||data.error||"تولید تصویر ناموفق بود");
+    img.src=data.image;img.classList.remove("hidden");status("تصویر صحنه "+(i+1)+" آماده شد.");
+   }catch(e){status("خطا: "+e.message)}finally{btn.disabled=false}
+  });
+  card.append(h,p,prompt,btn,img);root.append(card);
+ });
+}
+$("make").addEventListener("click",async()=>{
+ const topic=$("topic").value.trim();if(!topic){status("اول موضوع ویدیو را وارد کن.");return}
+ $("make").disabled=true;currentScenes=[];$("render").disabled=true;status("در حال ساخت سناریو...");
+ try{const r=await fetch("/api/storyboard",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({topic,count:Number($("count").value),style:$("style").value,language:$("language").value})});
+  const d=await r.json();if(!r.ok||!d.success)throw new Error(d.detail||d.error||"ساخت سناریو ناموفق بود");
+  currentScenes=d.scenes;showScenes(currentScenes);$("render").disabled=currentScenes.length<2;status("سناریو ساخته شد. می‌توانی تصویر هر صحنه را جداگانه تولید کنی.");
+ }catch(e){status("خطا: "+e.message)}finally{$("make").disabled=false}
+});
+$("render").addEventListener("click",async()=>{
+ if(currentScenes.length<2)return;$("render").disabled=true;status("در حال رندر ویدیو روی کامپیوتر...");
+ try{const r=await fetch("/api/render-video",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({scenes:currentScenes})});
+  if(!r.ok){const d=await r.json().catch(()=>({}));throw new Error(d.error||"رندر ناموفق بود")}
+  const blob=await r.blob(),url=URL.createObjectURL(blob),a=document.createElement("a");a.href=url;a.download="mohsen-slideshow.mp4";a.click();URL.revokeObjectURL(url);status("ویدیو ساخته و دانلود شد.");
+ }catch(e){status("خطا: "+e.message)}finally{$("render").disabled=false}
+});
+check();
+</script>
+</body></html>
