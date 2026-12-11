@@ -146,7 +146,7 @@ app.get("/", (_req, res) => {
     status: "online",
     mode: "cpu-motion-renderer",
     note: "This engine renders template-based motion videos; it is not a generative text-to-video model.",
-    endpoints: ["/api/health", "/api/storyboard", "/api/generate-image", "/api/render-video"]
+    endpoints: ["/api/health", "/api/storyboard", "/api/generate-image", "/api/convert-video", "/api/render-video"]
   });
 });
 
@@ -271,6 +271,39 @@ app.post("/api/generate-image", async (req, res) => {
   } catch (error) {
     console.error("Image generation failed:", error.message);
     res.status(503).json({ error: "تولید تصویر ناموفق بود. تنظیمات مدل یا سهمیه Cloudflare را بررسی کنید." });
+  }
+});
+
+// Converts browser-recorded WebM into a widely compatible H.264 MP4.
+app.post("/api/convert-video", express.raw({ type: ["video/webm", "video/mp4"], limit: "100mb" }), async (req, res) => {
+  const inputVideo = req.body;
+  if (!Buffer.isBuffer(inputVideo) || inputVideo.length < 1000) {
+    return res.status(400).json({ error: "فایل ویدیویی معتبر دریافت نشد." });
+  }
+  const contentType = req.headers["content-type"] || "";
+  const extension = contentType.includes("webm") ? "webm" : "mp4";
+  const workDir = await mkdtemp(path.join(os.tmpdir(), "mohsen-convert-"));
+  try {
+    const inputFile = path.join(workDir, "input." + extension);
+    const outputFile = path.join(workDir, "output.mp4");
+    await writeFile(inputFile, inputVideo);
+    await run("ffmpeg", [
+      "-y", "-i", inputFile,
+      "-map", "0:v:0", "-map", "0:a?",
+      "-c:v", "libx264", "-preset", "ultrafast", "-crf", "24",
+      "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "128k",
+      "-movflags", "+faststart", outputFile
+    ], 120000);
+    const video = await readFile(outputFile);
+    res.setHeader("Content-Type", "video/mp4");
+    res.setHeader("Content-Disposition", 'attachment; filename="mohsen-ai-slideshow.mp4"');
+    res.setHeader("Content-Length", video.length);
+    res.send(video);
+  } catch (error) {
+    console.error("Video conversion failed:", error.message);
+    if (!res.headersSent) res.status(503).json({ error: "تبدیل ویدیو به MP4 ناموفق بود.", detail: cleanText(error.message, 400) });
+  } finally {
+    await rm(workDir, { recursive: true, force: true }).catch(() => {});
   }
 });
 
