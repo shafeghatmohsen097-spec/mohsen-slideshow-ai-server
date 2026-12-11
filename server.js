@@ -15,6 +15,7 @@ const SD_API_URL = (process.env.SD_API_URL || "").replace(/\/$/, "");
 const CF_ACCOUNT_ID = process.env.CF_ACCOUNT_ID || "";
 const CF_API_TOKEN = process.env.CF_API_TOKEN || "";
 const CF_TEXT_MODEL = process.env.CF_TEXT_MODEL || "@cf/zai-org/glm-4.7-flash";
+const CF_TEXT_FALLBACK_MODEL = process.env.CF_TEXT_FALLBACK_MODEL || "@cf/meta/llama-3.3-70b-instruct-fp8-fast";
 const CF_IMAGE_MODEL = process.env.CF_IMAGE_MODEL || "@cf/black-forest-labs/flux-2-klein-4b";
 const cloudflareConfigured = Boolean(CF_ACCOUNT_ID && CF_API_TOKEN);
 const ALLOWED_ORIGIN = process.env.ALLOWED_ORIGIN || "*";
@@ -165,14 +166,21 @@ app.post("/api/storyboard", async (req, res) => {
   try {
     let raw;
     if (cloudflareConfigured) {
-      const result = await runCloudflareAI(CF_TEXT_MODEL, {
+      const modelInput = {
         messages: [
           { role: "system", content: "You create concise, coherent video storyboards. Return valid JSON only, with no markdown." },
           { role: "user", content: prompt }
         ],
         max_tokens: 1800,
         temperature: 0.7
-      });
+      };
+      let result;
+      try {
+        result = await runCloudflareAI(CF_TEXT_MODEL, modelInput);
+      } catch (primaryError) {
+        console.error("Primary text model failed; trying fallback:", primaryError.message);
+        result = await runCloudflareAI(CF_TEXT_FALLBACK_MODEL, modelInput);
+      }
       raw = result.response
         || result.output_text
         || result.choices?.[0]?.message?.content
@@ -199,7 +207,7 @@ app.post("/api/storyboard", async (req, res) => {
     res.json({ success: true, ...storyboard });
   } catch (error) {
     console.error("Storyboard failed:", error.message);
-    res.status(503).json({ error: "تولید متن ناموفق بود. تنظیمات مدل یا سهمیه Cloudflare را بررسی کنید." });
+    res.status(503).json({ error: "تولید متن ناموفق بود.", detail: cleanText(error.message, 500) || "Unknown Cloudflare error" });
   }
 });
 
