@@ -122,7 +122,13 @@ app.post("/api/storyboard", async (req, res) => {
         max_tokens: 1800,
         temperature: 0.7
       });
-      raw = result.response || result.output_text || "";
+      raw = result.response
+        || result.output_text
+        || result.choices?.[0]?.message?.content
+        || result.choices?.[0]?.text
+        || result.message?.content
+        || result.content
+        || "";
     } else {
       const response = await fetchWithTimeout(`${OLLAMA_URL}/api/generate`, {
         method: "POST", headers: { "Content-Type": "application/json" },
@@ -132,8 +138,12 @@ app.post("/api/storyboard", async (req, res) => {
       const data = await response.json();
       raw = data.response || "";
     }
-    const cleaned = raw.replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/, "");
-    const storyboard = JSON.parse(cleaned || "{}");
+    const textOutput = typeof raw === "string" ? raw : JSON.stringify(raw);
+    const cleaned = textOutput.replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/, "").trim();
+    const jsonStart = cleaned.indexOf("{");
+    const jsonEnd = cleaned.lastIndexOf("}");
+    const jsonText = jsonStart >= 0 && jsonEnd > jsonStart ? cleaned.slice(jsonStart, jsonEnd + 1) : cleaned;
+    const storyboard = JSON.parse(jsonText || "{}");
     if (!Array.isArray(storyboard.scenes) || !storyboard.scenes.length) return res.status(502).json({ error: "مدل صحنه‌ای تولید نکرد." });
     res.json({ success: true, ...storyboard });
   } catch (error) {
