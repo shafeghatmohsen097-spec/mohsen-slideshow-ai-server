@@ -135,7 +135,7 @@ async function runCloudflareImage(model, prompt, width = 512, height = 512) {
       "Content-Type": "application/json",
       "Accept": "image/png"
     },
-    body: JSON.stringify({ prompt, width, height, steps: 4 })
+    body: JSON.stringify({ prompt, steps: 4 })
   });
   if (!response.ok) {
     const errorBody = await response.text().catch(() => "");
