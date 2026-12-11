@@ -202,14 +202,35 @@ app.post("/api/storyboard", async (req, res) => {
       const data = await response.json();
       raw = data.response || "";
     }
-    const textOutput = typeof raw === "string" ? raw : JSON.stringify(raw);
+    const direct = raw && typeof raw === "object" ? raw : null;
+    const textOutput = typeof raw === "string" ? raw : JSON.stringify(raw ?? "");
     const cleaned = textOutput.replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/, "").trim();
     const jsonStart = cleaned.indexOf("{");
     const jsonEnd = cleaned.lastIndexOf("}");
     const jsonText = jsonStart >= 0 && jsonEnd > jsonStart ? cleaned.slice(jsonStart, jsonEnd + 1) : cleaned;
-    const storyboard = JSON.parse(jsonText || "{}");
-    if (!Array.isArray(storyboard.scenes) || !storyboard.scenes.length) return res.status(502).json({ error: "مدل صحنه‌ای تولید نکرد." });
-    res.json({ success: true, ...storyboard });
+    let storyboard = direct || {};
+    if (!Array.isArray(storyboard.scenes) && !Array.isArray(storyboard.slides) && !Array.isArray(storyboard.shots)) {
+      try { storyboard = JSON.parse(jsonText || "{}"); }
+      catch (parseError) {
+        const arrayStart = cleaned.indexOf("[");
+        const arrayEnd = cleaned.lastIndexOf("]");
+        if (arrayStart >= 0 && arrayEnd > arrayStart) storyboard = { scenes: JSON.parse(cleaned.slice(arrayStart, arrayEnd + 1)) };
+        else throw parseError;
+      }
+    }
+    const sourceScenes = storyboard.scenes || storyboard.slides || storyboard.shots || storyboard.storyboard?.scenes || storyboard.data?.scenes;
+    if (!Array.isArray(sourceScenes) || !sourceScenes.length) {
+      console.error("Storyboard response had no scene array. Keys:", Object.keys(storyboard || {}));
+      return res.status(502).json({ error: "مدل صحنه‌ای تولید نکرد.", detail: "پاسخ مدل دریافت شد اما آرایه scenes در آن پیدا نشد.", responsePreview: textOutput.slice(0, 700) });
+    }
+    const scenes = sourceScenes.map((scene, index) => ({
+      title: cleanText(scene?.title || scene?.name || `صحنه ${index + 1}`, 180),
+      description: cleanText(scene?.description || scene?.caption || scene?.visual_description || "", 900),
+      image_prompt: cleanText(scene?.image_prompt || scene?.imagePrompt || scene?.prompt || scene?.visual || scene?.description || "", 1800),
+      duration: Math.min(20, Math.max(1, Number(scene?.duration) || 3))
+    })).filter(scene => scene.image_prompt || scene.description);
+    if (!scenes.length) return res.status(502).json({ error: "مدل صحنه‌های قابل استفاده تولید نکرد.", detail: "صحنه‌ها فاقد توضیح و پرامپت تصویر بودند." });
+    res.json({ success: true, title: cleanText(storyboard.title || storyboard.name || topic, 180), scenes });
   } catch (error) {
     console.error("Storyboard failed:", error.message);
     res.status(503).json({ error: "تولید متن ناموفق بود.", detail: cleanText(error.message, 500) || "Unknown Cloudflare error" });
