@@ -192,7 +192,9 @@ app.post("/api/storyboard", async (req, res) => {
         || result.choices?.[0]?.text
         || result.message?.content
         || result.content
-        || "";
+        || result.scenes && result
+        || result.slides && result
+        || result;
     } else {
       const response = await fetchWithTimeout(`${OLLAMA_URL}/api/generate`, {
         method: "POST", headers: { "Content-Type": "application/json" },
