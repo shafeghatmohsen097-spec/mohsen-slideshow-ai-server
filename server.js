@@ -244,7 +244,7 @@ app.post("/api/storyboard", async (req, res) => {
         const repairResult = await runCloudflareAI(CF_TEXT_MODEL, {
           messages: [
             { role: "system", content: "You are a JSON repair tool. Return valid JSON only. Preserve all scene content. Never add markdown or commentary." },
-            { role: "user", content: "Repair this malformed storyboard into valid JSON with exactly this schema: {\\"title\\":\\"...\\",\\"scenes\\":[{\\"title\\":\\"...\\",\\"description\\":\\"...\\",\\"image_prompt\\":\\"...\\",\\"duration\\":3}]}. Fix commas, quotes, brackets and truncation. Input:\\n" + textOutput.slice(0, 12000) }
+            { role: "user", content: `Repair this malformed storyboard into valid JSON with exactly this schema: ${JSON.stringify({ title: "...", scenes: [{ title: "...", description: "...", image_prompt: "...", duration: 3 }] })}. Fix commas, quotes, brackets and truncation. Input:\n${textOutput.slice(0, 12000)}` }
           ],
           max_tokens: 1800,
           temperature: 0
