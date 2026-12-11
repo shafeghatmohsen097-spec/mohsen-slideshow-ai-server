@@ -1,0 +1,25 @@
+seed: 42
+data:
+  train_index: data/train.jsonl
+  val_index: data/val.jsonl
+  frames: 8
+  height: 64
+  width: 64
+  text_length: 128
+model:
+  base_channels: 32
+  text_vocab_size: 257
+  text_dim: 128
+  time_dim: 128
+diffusion:
+  train_timesteps: 1000
+training:
+  epochs: 50
+  batch_size: 2
+  learning_rate: 0.0001
+  weight_decay: 0.00001
+  gradient_accumulation: 4
+  num_workers: 2
+  checkpoint_dir: checkpoints
+  save_every_epochs: 1
+  mixed_precision: true
