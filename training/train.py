@@ -48,7 +48,7 @@ def main():
     betas = torch.linspace(1e-4, 0.02, steps, device=device)
     alphas = 1.0 - betas
     alpha_bars = torch.cumprod(alphas, dim=0)
-    scaler = torch.amp.GradScaler("cuda", enabled=(device.type == "cuda" and tcfg["mixed_precision"]))
+    scaler = torch.cuda.amp.GradScaler(enabled=(device.type == "cuda" and tcfg["mixed_precision"]))
     accumulation = max(1, int(tcfg["gradient_accumulation"]))
     checkpoint_dir = Path(tcfg["checkpoint_dir"])
     checkpoint_dir.mkdir(parents=True, exist_ok=True)
