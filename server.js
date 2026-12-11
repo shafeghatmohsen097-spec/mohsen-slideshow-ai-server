@@ -1,15 +1,20 @@
 import express from "express";
+import { spawn } from "node:child_process";
+import { mkdtemp, writeFile, readFile, rm } from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
 
 const app = express();
 app.disable("x-powered-by");
-app.use(express.json({ limit: "12mb" }));
+app.use(express.json({ limit: "1mb" }));
 
 const PORT = Number(process.env.PORT || 8080);
-const OLLAMA_URL = (process.env.OLLAMA_URL || "http://127.0.0.1:11434").replace(/\/$/, "");
+const OLLAMA_URL = (process.env.OLLAMA_URL || "").replace(/\/$/, "");
 const OLLAMA_MODEL = process.env.OLLAMA_MODEL || "qwen2.5:3b";
-const SD_API_URL = (process.env.SD_API_URL || "http://127.0.0.1:7860").replace(/\/$/, "");
+const SD_API_URL = (process.env.SD_API_URL || "").replace(/\/$/, "");
 const ALLOWED_ORIGIN = process.env.ALLOWED_ORIGIN || "*";
-const REQUEST_TIMEOUT_MS = Math.max(10000, Number(process.env.REQUEST_TIMEOUT_MS || 180000));
+const REQUEST_TIMEOUT_MS = Math.max(10000, Number(process.env.REQUEST_TIMEOUT_MS || 60000));
+const renderHits = new Map();
 
 app.use((req, res, next) => {
   res.setHeader("Access-Control-Allow-Origin", ALLOWED_ORIGIN);
@@ -18,6 +23,10 @@ app.use((req, res, next) => {
   if (req.method === "OPTIONS") return res.sendStatus(204);
   next();
 });
+
+function cleanText(value, max = 500) {
+  return typeof value === "string" ? value.replace(/[\u0000-\u001f]/g, " ").trim().slice(0, max) : "";
+}
 
 async function fetchWithTimeout(url, options = {}) {
   const controller = new AbortController();
@@ -29,120 +38,140 @@ async function fetchWithTimeout(url, options = {}) {
   }
 }
 
-function cleanText(value, max = 5000) {
-  return typeof value === "string" ? value.trim().slice(0, max) : "";
+function run(command, args, timeoutMs = 90000) {
+  return new Promise((resolve, reject) => {
+    const child = spawn(command, args, { stdio: ["ignore", "ignore", "pipe"] });
+    let stderr = "";
+    child.stderr.on("data", chunk => { stderr = (stderr + chunk.toString()).slice(-3000); });
+    const timer = setTimeout(() => child.kill("SIGKILL"), timeoutMs);
+    child.on("error", error => { clearTimeout(timer); reject(error); });
+    child.on("close", code => {
+      clearTimeout(timer);
+      if (code === 0) resolve();
+      else reject(new Error(stderr || `${command} exited with code ${code}`));
+    });
+  });
 }
 
 app.get("/", (_req, res) => {
-  res.json({ service: "Mohsen Slideshow AI Server", status: "online", endpoints: ["/api/health", "/api/storyboard", "/api/generate-image"] });
+  res.json({
+    service: "Mohsen CPU Video Engine",
+    status: "online",
+    mode: "cpu-motion-renderer",
+    note: "This engine renders template-based motion videos; it is not a generative text-to-video model.",
+    endpoints: ["/api/health", "/api/storyboard", "/api/generate-image", "/api/render-video"]
+  });
 });
 
 app.get("/api/health", async (_req, res) => {
   const result = {
-    service: "Mohsen Slideshow AI Server",
+    service: "Mohsen CPU Video Engine",
     status: "online",
-    textEngine: "not_checked",
-    imageEngine: "not_checked",
+    videoEngine: "cpu-motion-renderer",
+    ffmpeg: "checking",
+    textEngine: OLLAMA_URL ? "configured_not_checked" : "not_configured",
+    imageEngine: SD_API_URL ? "configured_not_checked" : "not_configured",
     models: { text: OLLAMA_MODEL }
   };
-
   try {
-    const response = await fetchWithTimeout(`${OLLAMA_URL}/api/tags`, { method: "GET" });
-    result.textEngine = response.ok ? "connected" : "unavailable";
+    await run("ffmpeg", ["-version"], 5000);
+    result.ffmpeg = "available";
   } catch {
-    result.textEngine = "not_connected";
+    result.ffmpeg = "missing";
   }
-
-  try {
-    const response = await fetchWithTimeout(`${SD_API_URL}/sdapi/v1/options`, { method: "GET" });
-    result.imageEngine = response.ok ? "connected" : "unavailable";
-  } catch {
-    result.imageEngine = "not_connected";
-  }
-
   res.json(result);
 });
 
 app.post("/api/storyboard", async (req, res) => {
+  if (!OLLAMA_URL) return res.status(503).json({ error: "موتور متن تنظیم نشده است.", hint: "برای فعال‌سازی، یک سرویس Ollama جداگانه لازم است." });
   const topic = cleanText(req.body?.topic || req.body?.prompt, 1200);
-  const count = Math.min(20, Math.max(2, Number(req.body?.count || 6)));
+  const count = Math.min(8, Math.max(2, Number(req.body?.count || 6)));
   const style = cleanText(req.body?.style || "cinematic", 120);
   const language = cleanText(req.body?.language || "Persian", 40);
-
   if (!topic) return res.status(400).json({ error: "موضوع اسلایدشو را وارد کنید." });
-
-  const prompt = `Create a coherent slideshow storyboard.
-Topic: ${topic}
-Visual style: ${style}
-Number of scenes: ${count}
-Output language: ${language}
-Return ONLY valid JSON in this exact shape:
-{"title":"...","scenes":[{"title":"...","description":"...","image_prompt":"Detailed visual prompt in English, no text, no logos, no watermark","duration":5}]}
-Make every scene visually distinct but keep one consistent art direction. The scenes must form a clear beginning, middle, and ending.`;
-
+  const prompt = `Create a coherent slideshow storyboard. Topic: ${topic}. Style: ${style}. Scenes: ${count}. Language: ${language}. Return only JSON: {"title":"...","scenes":[{"title":"...","description":"...","image_prompt":"...","duration":3}]}`;
   try {
     const response = await fetchWithTimeout(`${OLLAMA_URL}/api/generate`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
+      method: "POST", headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ model: OLLAMA_MODEL, prompt, stream: false, format: "json" })
     });
-    if (!response.ok) {
-      const detail = await response.text();
-      return res.status(502).json({ error: "موتور متن پاسخ مناسبی نداد.", detail: detail.slice(0, 700) });
-    }
-
+    if (!response.ok) return res.status(502).json({ error: "موتور متن پاسخ مناسبی نداد." });
     const data = await response.json();
-    let storyboard;
-    try {
-      storyboard = JSON.parse(data.response || "{}");
-    } catch {
-      return res.status(502).json({ error: "خروجی مدل JSON معتبر نبود.", raw: cleanText(data.response, 3000) });
-    }
-
-    if (!Array.isArray(storyboard.scenes) || storyboard.scenes.length === 0) {
-      return res.status(502).json({ error: "مدل صحنه‌ای تولید نکرد." });
-    }
+    const storyboard = JSON.parse(data.response || "{}");
+    if (!Array.isArray(storyboard.scenes) || !storyboard.scenes.length) return res.status(502).json({ error: "مدل صحنه‌ای تولید نکرد." });
     res.json({ success: true, ...storyboard });
-  } catch (error) {
-    const message = error.name === "AbortError" ? "زمان پاسخ موتور متن تمام شد." : "اتصال به موتور متن برقرار نشد.";
-    res.status(503).json({ error: message, hint: "مطمئن شوید Ollama در دسترس است و مدل تنظیم‌شده نصب شده است." });
+  } catch {
+    res.status(503).json({ error: "اتصال به موتور متن برقرار نشد." });
   }
 });
 
 app.post("/api/generate-image", async (req, res) => {
-  const prompt = cleanText(req.body?.prompt, 3000);
+  if (!SD_API_URL) return res.status(503).json({ error: "موتور تصویر تنظیم نشده است." });
+  const prompt = cleanText(req.body?.prompt, 2000);
   if (!prompt) return res.status(400).json({ error: "پرامپت تصویر خالی است." });
-
-  const width = Math.min(1024, Math.max(256, Number(req.body?.width || 768)));
-  const height = Math.min(1024, Math.max(256, Number(req.body?.height || 768)));
-  const steps = Math.min(40, Math.max(1, Number(req.body?.steps || 20)));
-
   try {
     const response = await fetchWithTimeout(`${SD_API_URL}/sdapi/v1/txt2img`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        prompt,
-        negative_prompt: "text, watermark, logo, blurry, low quality, distorted anatomy",
-        width,
-        height,
-        steps,
-        batch_size: 1
-      })
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ prompt, width: 512, height: 512, steps: 10, batch_size: 1 })
     });
-
-    if (!response.ok) {
-      const detail = await response.text();
-      return res.status(502).json({ error: "موتور تصویر پاسخ مناسبی نداد.", detail: detail.slice(0, 700) });
-    }
-
+    if (!response.ok) return res.status(502).json({ error: "موتور تصویر پاسخ مناسبی نداد." });
     const data = await response.json();
-    const image = data.images?.[0];
-    if (!image) return res.status(502).json({ error: "موتور تصویر فایلی برنگرداند." });
-    res.json({ success: true, image: image.startsWith("data:") ? image : `data:image/png;base64,${image}` });
+    if (!data.images?.[0]) return res.status(502).json({ error: "تصویری برنگشت." });
+    res.json({ success: true, image: `data:image/png;base64,${data.images[0]}` });
+  } catch {
+    res.status(503).json({ error: "اتصال به موتور تصویر برقرار نشد." });
+  }
+});
+
+// Renders a short, template-based MP4 on CPU. It does not generate AI imagery.
+app.post("/api/render-video", async (req, res) => {
+  const ip = req.headers["x-forwarded-for"]?.split(",")[0]?.trim() || req.socket.remoteAddress || "unknown";
+  const now = Date.now();
+  const recent = (renderHits.get(ip) || []).filter(time => now - time < 60000);
+  if (recent.length >= 2) return res.status(429).json({ error: "محدودیت موقت رندر: حداکثر ۲ درخواست در دقیقه." });
+  recent.push(now);
+  renderHits.set(ip, recent);
+
+  const scenes = Array.isArray(req.body?.scenes) ? req.body.scenes.slice(0, 6) : [];
+  if (scenes.length < 2) return res.status(400).json({ error: "حداقل دو صحنه لازم است." });
+  const normalized = scenes.map((scene, index) => ({
+    title: cleanText(scene?.title || `Scene ${index + 1}`, 70),
+    description: cleanText(scene?.description || scene?.text || "", 180)
+  }));
+  const workDir = await mkdtemp(path.join(os.tmpdir(), "mohsen-render-"));
+  try {
+    const clips = [];
+    const font = "/usr/share/fonts/TTF/DejaVuSans.ttf";
+    for (let i = 0; i < normalized.length; i++) {
+      const scene = normalized[i];
+      const titleFile = path.join(workDir, `title-${i}.txt`);
+      const descFile = path.join(workDir, `desc-${i}.txt`);
+      const clipFile = path.join(workDir, `clip-${i}.mp4`);
+      await writeFile(titleFile, scene.title || "Mohsen AI", "utf8");
+      await writeFile(descFile, scene.description || " ", "utf8");
+      const bg = ["0x17112b", "0x20204a", "0x102c3b", "0x302044", "0x172b38", "0x241a35"][i % 6];
+      const vf = `drawtext=fontfile=${font}:textfile=${titleFile}:fontcolor=white:fontsize=30:x=(w-text_w)/2:y=h*0.38,drawtext=fontfile=${font}:textfile=${descFile}:fontcolor=0xd7d3e8:fontsize=18:x=(w-text_w)/2:y=h*0.52`;
+      await run("ffmpeg", [
+        "-y", "-f", "lavfi", "-i", `color=c=${bg}:s=480x854:r=12:d=3`,
+        "-vf", vf, "-an", "-c:v", "libx264", "-preset", "ultrafast",
+        "-crf", "30", "-pix_fmt", "yuv420p", "-t", "3", clipFile
+      ], 45000);
+      clips.push(clipFile);
+    }
+    const listFile = path.join(workDir, "concat.txt");
+    await writeFile(listFile, clips.map(file => `file '${file}'`).join("\n"), "utf8");
+    const outputFile = path.join(workDir, "output.mp4");
+    await run("ffmpeg", ["-y", "-f", "concat", "-safe", "0", "-i", listFile, "-c", "copy", "-movflags", "+faststart", outputFile], 20000);
+    const video = await readFile(outputFile);
+    res.setHeader("Content-Type", "video/mp4");
+    res.setHeader("Content-Disposition", 'attachment; filename="mohsen-cpu-video.mp4"');
+    res.setHeader("Content-Length", video.length);
+    res.send(video);
   } catch (error) {
-    const message = error.name === "AbortError" ? "زمان تولید تصویر تمام شد." : "اتصال به موتور تصویر برقرار نشد.";
-    res.status(503).json({ error: message, hint: "مطمئن شوید Stable Diffusion WebUI با API فعال در دسترس است." });
+    console.error("Render failed:", error.message);
+    if (!res.headersSent) res.status(503).json({ error: "رندر ویدیو ناموفق بود؛ ممکن است منابع CPU یا حافظه کافی نباشد." });
+  } finally {
+    await rm(workDir, { recursive: true, force: true }).catch(() => {});
   }
 });
 
@@ -152,5 +181,5 @@ app.use((error, _req, res, _next) => {
 });
 
 app.listen(PORT, "0.0.0.0", () => {
-  console.log(`Mohsen Slideshow AI Server listening on port ${PORT}`);
+  console.log(`Mohsen CPU Video Engine listening on port ${PORT}`);
 });
