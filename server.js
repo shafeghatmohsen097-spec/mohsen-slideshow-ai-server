@@ -51,7 +51,7 @@ async function runGpuImage(prompt, width = 512, height = 512) {
 
 const cloudflareConfigured = Boolean(CF_ACCOUNT_ID && CF_API_TOKEN);
 const ALLOWED_ORIGIN = process.env.ALLOWED_ORIGIN || "*";
-const REQUEST_TIMEOUT_MS = Math.max(10000, Number(process.env.REQUEST_TIMEOUT_MS || 180000));
+const REQUEST_TIMEOUT_MS = Math.max(10000, Number(process.env.REQUEST_TIMEOUT_MS || 25000));
 const renderHits = new Map();
 
 app.use((req, res, next) => {
@@ -275,8 +275,9 @@ app.post("/api/storyboard", async (req, res) => {
       try {
         result = await runCloudflareAI(CF_TEXT_MODEL, modelInput);
       } catch (primaryError) {
-        console.error("Primary text model failed; trying fallback:", primaryError.message);
-        result = await runCloudflareAI(CF_TEXT_FALLBACK_MODEL, modelInput);
+        console.error("Primary text model failed; using local storyboard fallback:", primaryError.message);
+        const scenes = makeFallbackScenes(topic, style, count);
+        return res.json({ success: true, title: topic, scenes, fallback: true, warning: "مدل متن در زمان مقرر پاسخ نداد؛ سناریوی پشتیبان ساخته شد." });
       }
       raw = result.response
         || result.output_text
