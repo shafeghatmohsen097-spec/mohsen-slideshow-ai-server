@@ -233,6 +233,25 @@ app.get("/api/health", async (_req, res) => {
   res.json(result);
 });
 
+function makeFallbackScenes(topic, style, count) {
+  const beats = [
+    ["آغاز داستان", "نمای افتتاحیه و معرفی فضای اصلی داستان"],
+    ["ورود به ماجرا", "نمای نزدیک از مهم‌ترین شخصیت یا عنصر موضوع"],
+    ["کشف و پیشرفت", "نمای گسترده از اتفاقات و جزئیات مهم"],
+    ["نقطه اوج", "لحظه‌ای پرقدرت و چشمگیر از داستان"],
+    ["پایان‌بندی", "نمای پایانی سینمایی و به‌یادماندنی"]
+  ];
+  return Array.from({ length: count }, (_, i) => {
+    const beat = beats[i % beats.length];
+    return {
+      title: beat[0],
+      description: beat[1] + "؛ موضوع: " + topic,
+      image_prompt: `\${style}, cinematic photorealistic visual about: \${topic}. Scene: \${beat[1]}. Rich environmental details, coherent visual storytelling, dramatic natural lighting, professional composition, no text, no watermark.`,
+      duration: 4
+    };
+  });
+}
+
 app.post("/api/storyboard", async (req, res) => {
   if (!cloudflareConfigured && !OLLAMA_URL) return res.status(503).json({ error: "موتور متن تنظیم نشده است.", hint: "توکن Cloudflare Workers AI و شناسه حساب را در متغیرهای محیطی Render تنظیم کنید." });
   const topic = cleanText(req.body?.topic || req.body?.prompt, 1200);
@@ -302,8 +321,9 @@ app.post("/api/storyboard", async (req, res) => {
     }
     const sourceScenes = storyboard.scenes || storyboard.slides || storyboard.shots || storyboard.storyboard?.scenes || storyboard.data?.scenes;
     if (!Array.isArray(sourceScenes) || !sourceScenes.length) {
-      console.error("Storyboard response had no scene array. Keys:", Object.keys(storyboard || {}));
-      return res.status(502).json({ error: "مدل صحنه‌ای تولید نکرد.", detail: "پاسخ مدل دریافت شد اما آرایه scenes در آن پیدا نشد.", responsePreview: textOutput.slice(0, 700) });
+      console.warn("Storyboard model returned no scene array; using guaranteed local storyboard fallback.");
+      const scenes = makeFallbackScenes(topic, style, count);
+      return res.json({ success: true, title: topic, scenes, fallback: true });
     }
     const scenes = sourceScenes.map((scene, index) => ({
       title: cleanText(scene?.title || scene?.name || `صحنه ${index + 1}`, 180),
@@ -314,8 +334,9 @@ app.post("/api/storyboard", async (req, res) => {
     if (!scenes.length) return res.status(502).json({ error: "مدل صحنه‌های قابل استفاده تولید نکرد.", detail: "صحنه‌ها فاقد توضیح و پرامپت تصویر بودند." });
     res.json({ success: true, title: cleanText(storyboard.title || storyboard.name || topic, 180), scenes });
   } catch (error) {
-    console.error("Storyboard failed:", error.message);
-    res.status(503).json({ error: "تولید متن ناموفق بود.", detail: cleanText(error.message, 500) || "Unknown Cloudflare error" });
+    console.error("Storyboard failed; using guaranteed local fallback:", error.message);
+    const scenes = makeFallbackScenes(topic, style, count);
+    res.json({ success: true, title: topic, scenes, fallback: true, warning: "متن سناریو با الگوی پشتیبان ساخته شد." });
   }
 });
 
