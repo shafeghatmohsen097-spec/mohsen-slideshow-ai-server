@@ -51,7 +51,7 @@ async function runGpuImage(prompt, width = 512, height = 512) {
 
 const cloudflareConfigured = Boolean(CF_ACCOUNT_ID && CF_API_TOKEN);
 const ALLOWED_ORIGIN = process.env.ALLOWED_ORIGIN || "*";
-const REQUEST_TIMEOUT_MS = Math.max(10000, Number(process.env.REQUEST_TIMEOUT_MS || 25000));
+const REQUEST_TIMEOUT_MS = Math.max(10000, Number(process.env.REQUEST_TIMEOUT_MS || 12000));
 const renderHits = new Map();
 
 app.use((req, res, next) => {
