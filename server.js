@@ -22,6 +22,33 @@ const CF_API_TOKEN = process.env.CF_API_TOKEN || "";
 const CF_TEXT_MODEL = process.env.CF_TEXT_MODEL || "@cf/zai-org/glm-4.7-flash";
 const CF_TEXT_FALLBACK_MODEL = process.env.CF_TEXT_FALLBACK_MODEL || "@cf/meta/llama-3.3-70b-instruct-fp8-fast";
 const CF_IMAGE_MODEL = "@cf/black-forest-labs/flux-1-schnell";
+
+const GPU_IMAGE_API_URL = process.env.GPU_IMAGE_API_URL || "";
+const GPU_API_TOKEN = process.env.GPU_API_TOKEN || "";
+const gpuConfigured = Boolean(GPU_IMAGE_API_URL);
+
+async function runGpuImage(prompt, width = 512, height = 512) {
+  if (!gpuConfigured) throw new Error("GPU image endpoint is not configured");
+  const headers = { "Content-Type": "application/json", "Accept": "application/json, image/*" };
+  if (GPU_API_TOKEN) headers.Authorization = `Bearer ${GPU_API_TOKEN}`;
+  const response = await fetchWithTimeout(GPU_IMAGE_API_URL, {
+    method: "POST", headers, body: JSON.stringify({ prompt, width, height })
+  });
+  if (!response.ok) throw new Error(`GPU image service returned HTTP ${response.status}: ${(await response.text().catch(() => "")).slice(0, 300)}`);
+  const contentType = response.headers.get("content-type") || "";
+  if (contentType.startsWith("image/")) {
+    const bytes = Buffer.from(await response.arrayBuffer());
+    if (!bytes.length) throw new Error("GPU service returned an empty image");
+    return `data:${contentType.split(";")[0]};base64,${bytes.toString("base64")}`;
+  }
+  const data = await response.json().catch(() => ({}));
+  const candidate = data.image || data.dataUrl || data.data_url || data.result?.image || data.result?.dataUrl || data.output?.image || data.images?.[0];
+  if (typeof candidate !== "string" || !candidate) throw new Error("GPU service response did not contain an image");
+  if (candidate.startsWith("data:image/")) return candidate;
+  const mime = data.mimeType || data.mime_type || (candidate.startsWith("/9j/") ? "image/jpeg" : candidate.startsWith("UklGR") ? "image/webp" : "image/png");
+  return `data:${mime};base64,${candidate}`;
+}
+
 const cloudflareConfigured = Boolean(CF_ACCOUNT_ID && CF_API_TOKEN);
 const ALLOWED_ORIGIN = process.env.ALLOWED_ORIGIN || "*";
 const REQUEST_TIMEOUT_MS = Math.max(10000, Number(process.env.REQUEST_TIMEOUT_MS || 180000));
@@ -193,7 +220,8 @@ app.get("/api/health", async (_req, res) => {
     videoEngine: "cpu-motion-renderer",
     ffmpeg: "checking",
     textEngine: cloudflareConfigured ? "cloudflare_configured" : (OLLAMA_URL ? "configured_not_checked" : "not_configured"),
-    imageEngine: cloudflareConfigured ? "cloudflare_configured" : (SD_API_URL ? "configured_not_checked" : "not_configured"),
+    imageEngine: gpuConfigured ? "gpu_configured" : (cloudflareConfigured ? "cloudflare_configured" : (SD_API_URL ? "configured_not_checked" : "not_configured")),
+    gpuImageEngine: gpuConfigured ? "configured" : "not_configured",
     models: { text: cloudflareConfigured ? CF_TEXT_MODEL : OLLAMA_MODEL, image: cloudflareConfigured ? CF_IMAGE_MODEL : null }
   };
   try {
@@ -295,6 +323,14 @@ app.post("/api/generate-image", async (req, res) => {
   const prompt = cleanText(req.body?.prompt, 2000);
   if (!prompt) return res.status(400).json({ error: "پرامپت تصویر خالی است." });
   try {
+    if (gpuConfigured) {
+      try {
+        const gpuImage = await runGpuImage(prompt, 512, 512);
+        return res.json({ success: true, image: gpuImage, model: "external-gpu", execution: "gpu" });
+      } catch (gpuError) {
+        console.warn("GPU image service failed; falling back to VORTEX:", cleanText(gpuError.message, 300));
+      }
+    }
     // Use the already-working VORTEX image engine as the primary provider.
     const vortexResponse = await fetchWithTimeout("https://vortex-ai-engine.onrender.com/api/image", {
       method: "POST",
