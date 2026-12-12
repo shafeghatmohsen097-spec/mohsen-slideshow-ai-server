@@ -97,9 +97,9 @@ function imageDataUrl(image) {
   return "data:" + mime + ";base64," + image;
 }
 
-async function fetchWithTimeout(url, options = {}) {
+async function fetchWithTimeout(url, options = {}, timeoutMs = REQUEST_TIMEOUT_MS) {
   const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
+  const timeout = setTimeout(() => controller.abort(), timeoutMs);
   try {
     const response = await fetch(url, { ...options, signal: controller.signal });
     if (!response.body) {
@@ -246,7 +246,7 @@ function makeFallbackScenes(topic, style, count) {
     return {
       title: beat[0],
       description: beat[1] + "؛ موضوع: " + topic,
-      image_prompt: `\${style}, cinematic photorealistic visual about: \${topic}. Scene: \${beat[1]}. Rich environmental details, coherent visual storytelling, dramatic natural lighting, professional composition, no text, no watermark.`,
+      image_prompt: `${style}, cinematic photorealistic visual about: ${topic}. Scene: \${beat[1]}. Rich environmental details, coherent visual storytelling, dramatic natural lighting, professional composition, no text, no watermark.`,
       duration: 4
     };
   });
@@ -353,27 +353,34 @@ app.post("/api/generate-image", async (req, res) => {
         console.warn("GPU image service failed; falling back to VORTEX:", cleanText(gpuError.message, 300));
       }
     }
-    // Use the already-working VORTEX image engine as the primary provider.
-    const vortexResponse = await fetchWithTimeout("https://vortex-ai-engine.onrender.com/api/image", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ prompt })
-    });
-    const vortexData = await vortexResponse.json().catch(() => ({}));
-    if (vortexResponse.ok && vortexData.success && vortexData.image) {
-      return res.json({ success: true, image: vortexData.image, model: vortexData.model || "VORTEX AI / FLUX Schnell" });
-    }
-    console.warn("VORTEX image engine unavailable; checking configured fallback:", cleanText(vortexData.error || "", 300));
-    if (!cloudflareConfigured && !SD_API_URL) {
-      return res.status(vortexResponse.status || 502).json({
-        error: vortexData.error || "موتور تصویر VORTEX در دسترس نیست."
-      });
+    // Render free services may need time to wake; allow VORTEX a longer window.
+    let vortexData = {};
+    let vortexStatus = 502;
+    try {
+      const vortexResponse = await fetchWithTimeout("https://vortex-ai-engine.onrender.com/api/image", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ prompt })
+      }, 55000);
+      vortexStatus = vortexResponse.status;
+      vortexData = await vortexResponse.json().catch(() => ({}));
+      if (vortexResponse.ok && vortexData.success && vortexData.image) {
+        return res.json({ success: true, image: vortexData.image, model: vortexData.model || "VORTEX AI / FLUX Schnell" });
+      }
+      console.warn("VORTEX image engine unavailable; checking configured fallback:", cleanText(vortexData.error || "", 300));
+    } catch (vortexError) {
+      console.warn("VORTEX image request failed; checking configured fallback:", cleanText(vortexError.message, 300));
     }
     if (cloudflareConfigured) {
       const result = await runCloudflareImage(CF_IMAGE_MODEL, prompt, 512, 512);
       const image = result.image || result.data?.[0];
       if (!image) return res.status(502).json({ error: "مدل تصویر خروجی تصویری برنگرداند." });
       return res.json({ success: true, image: imageDataUrl(image), model: CF_IMAGE_MODEL });
+    }
+    if (!SD_API_URL) {
+      return res.status(vortexStatus || 502).json({
+        error: vortexData.error || "موتور تصویر VORTEX در دسترس نیست."
+      });
     }
     const response = await fetchWithTimeout(`${SD_API_URL}/sdapi/v1/txt2img`, {
       method: "POST", headers: { "Content-Type": "application/json" },
