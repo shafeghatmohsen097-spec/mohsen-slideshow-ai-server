@@ -388,6 +388,28 @@ app.post("/api/storyboard", async (req, res) => {
   }
 });
 
+app.post("/api/enhance-prompt", async (req, res) => {
+  const original = cleanText(req.body?.prompt, 2000);
+  if (!original) return res.status(400).json({ error: "توضیح تصویر خالی است." });
+  if (!cloudflareConfigured) return res.status(503).json({ error: "موتور بهبود پرامپت تنظیم نشده است." });
+  const system = "You are an expert text-to-image prompt translator and enhancer. Convert the user's request, in any language, into one clear, detailed English prompt for a photorealistic image model. Preserve the exact subject, action, setting, relationships, and requested style. Resolve vague wording conservatively without changing intent. Add useful composition, camera, lighting, material and detail cues only when appropriate. Do not add text, captions, logos, watermarks, extra people, or unrelated objects unless explicitly requested. Output ONLY the final English image prompt, no explanation, no quotes, no markdown.";
+  const input = { messages: [{ role: "system", content: system }, { role: "user", content: original }], max_tokens: 700, temperature: 0.25 };
+  try {
+    let result;
+    try { result = await runCloudflareAI(CF_TEXT_MODEL, input); }
+    catch (primaryError) {
+      console.warn("Prompt enhancement primary model failed:", cleanText(primaryError.message, 200));
+      result = await runCloudflareAI(CF_TEXT_FALLBACK_MODEL, input);
+    }
+    const enhanced = cleanText(extractModelText(result), 3000);
+    if (!enhanced) return res.status(502).json({ error: "بهبوددهنده پرامپت پاسخ خالی داد." });
+    return res.json({ prompt: enhanced, original });
+  } catch (error) {
+    console.error("Prompt enhancement failed:", cleanText(error.message, 250));
+    return res.status(503).json({ error: "ترجمه و بهبود توضیح تصویر موقتاً در دسترس نیست." });
+  }
+});
+
 app.post("/api/generate-image", async (req, res) => {
   const prompt = cleanText(req.body?.prompt, 2000);
   if (!prompt) return res.status(400).json({ error: "پرامپت تصویر خالی است." });
