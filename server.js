@@ -252,6 +252,53 @@ function makeFallbackScenes(topic, style, count) {
   });
 }
 
+app.post("/api/chat", async (req, res) => {
+  if (!cloudflareConfigured && !OLLAMA_URL) {
+    return res.status(503).json({ error: "موتور گفت‌وگو تنظیم نشده است." });
+  }
+  const incoming = Array.isArray(req.body?.messages) ? req.body.messages.slice(-12) : [];
+  const messages = incoming.map(item => ({
+    role: item?.role === "assistant" ? "assistant" : "user",
+    content: cleanText(item?.content, 5000)
+  })).filter(item => item.content);
+  if (!messages.length) return res.status(400).json({ error: "پیام خالی است." });
+  const system = "You are a helpful conversational assistant. Always reply in Persian unless the user asks for another language. Be natural, accurate, concise but useful. Do not generate images or claim to have generated images; this endpoint is for text conversation only.";
+  try {
+    let result;
+    if (cloudflareConfigured) {
+      try {
+        result = await runCloudflareAI(CF_TEXT_MODEL, {
+          messages: [{ role: "system", content: system }, ...messages],
+          max_tokens: 1200,
+          temperature: 0.65
+        });
+      } catch (primaryError) {
+        console.warn("Primary chat model failed; trying fallback:", cleanText(primaryError.message, 240));
+        result = await runCloudflareAI(CF_TEXT_FALLBACK_MODEL, {
+          messages: [{ role: "system", content: system }, ...messages],
+          max_tokens: 1200,
+          temperature: 0.65
+        });
+      }
+    } else {
+      const prompt = system + "\n\n" + messages.map(m => (m.role === "assistant" ? "Assistant: " : "User: ") + m.content).join("\n") + "\nAssistant:";
+      const response = await fetchWithTimeout(`${OLLAMA_URL}/api/generate`, {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ model: OLLAMA_MODEL, prompt, stream: false })
+      });
+      if (!response.ok) return res.status(502).json({ error: "موتور متن پاسخ مناسبی نداد." });
+      const data = await response.json();
+      result = { response: data.response || "" };
+    }
+    const reply = extractModelText(result);
+    if (!reply) return res.status(502).json({ error: "پاسخ متنی خالی از مدل دریافت شد." });
+    return res.json({ reply });
+  } catch (error) {
+    console.error("Chat generation failed:", cleanText(error.message, 300));
+    return res.status(503).json({ error: "پاسخ‌گویی موقتاً در دسترس نیست؛ دوباره تلاش کن." });
+  }
+});
+
 app.post("/api/storyboard", async (req, res) => {
   if (!cloudflareConfigured && !OLLAMA_URL) return res.status(503).json({ error: "موتور متن تنظیم نشده است.", hint: "توکن Cloudflare Workers AI و شناسه حساب را در متغیرهای محیطی Render تنظیم کنید." });
   const topic = cleanText(req.body?.topic || req.body?.prompt, 1200);
