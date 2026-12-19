@@ -392,21 +392,29 @@ app.post("/api/enhance-prompt", async (req, res) => {
   const original = cleanText(req.body?.prompt, 2000);
   if (!original) return res.status(400).json({ error: "توضیح تصویر خالی است." });
   if (!cloudflareConfigured) return res.status(503).json({ error: "موتور بهبود پرامپت تنظیم نشده است." });
-  const system = "You are an expert text-to-image prompt translator and enhancer. Convert the user's request, in any language, into one clear, detailed English prompt for a photorealistic image model. Preserve the exact subject, action, setting, relationships, and requested style. Resolve vague wording conservatively without changing intent. Add useful composition, camera, lighting, material and detail cues only when appropriate. Do not add text, captions, logos, watermarks, extra people, or unrelated objects unless explicitly requested. Output ONLY the final English image prompt, no explanation, no quotes, no markdown.";
-  const input = { messages: [{ role: "system", content: system }, { role: "user", content: original }], max_tokens: 700, temperature: 0.25 };
+  const system = "You are a precise multilingual text-to-image prompt engineer. Understand the user's request in its original language before translating it into English. The user's meaning is the specification: preserve every requested subject, number of people or objects, age only if stated, clothing, pose, action, location, time, weather, relationships, camera framing, and style. Never replace the requested action with a generic scene. Never invent attractiveness, emotions, props, extra people, animals, architecture, or story events. Do not omit any concrete detail. If the user asks for a sequence, preserve the order and continuity. Add only neutral visual-production details that do not change the scene (natural lighting, coherent composition, realistic textures). Do not force photorealism if another style is requested. Do not add text, captions, logos, or watermarks unless explicitly requested. Write a complete, specific English prompt of 60 to 100 words. Finish the final sentence. Output ONLY the prompt, no explanation, no quotes, no markdown.";
+  const input = { messages: [{ role: "system", content: system }, { role: "user", content: "Translate and expand this exact image request without changing its meaning:\\n" + original }], max_tokens: 1100, temperature: 0.1 };
+  const isCompletePrompt = value => typeof value === "string" && value.trim().length >= 100 && /[.!?]$/.test(value.trim());
   try {
-    let result;
-    try { result = await runCloudflareAI(CF_TEXT_MODEL, input); }
-    catch (primaryError) {
-      console.warn("Prompt enhancement primary model failed:", cleanText(primaryError.message, 200));
-      result = await runCloudflareAI(CF_TEXT_FALLBACK_MODEL, input);
+    let enhanced = "";
+    try {
+      const result = await runCloudflareAI(CF_TEXT_MODEL, input);
+      enhanced = cleanText(extractModelText(result), 3000);
+    } catch (primaryError) {
+      console.warn("Primary prompt model failed:", cleanText(primaryError.message, 200));
     }
-    const enhanced = cleanText(extractModelText(result), 3000);
-    if (!enhanced) return res.status(502).json({ error: "بهبوددهنده پرامپت پاسخ خالی داد." });
+    if (!isCompletePrompt(enhanced)) {
+      console.warn("Primary prompt output was incomplete; retrying with fallback model.");
+      const fallbackResult = await runCloudflareAI(CF_TEXT_FALLBACK_MODEL, input);
+      enhanced = cleanText(extractModelText(fallbackResult), 3000);
+    }
+    if (!isCompletePrompt(enhanced)) {
+      return res.status(502).json({ error: "مدل نتوانست توضیح کامل و قابل‌اعتماد بسازد. لطفاً دوباره تلاش کن." });
+    }
     return res.json({ prompt: enhanced, original });
   } catch (error) {
     console.error("Prompt enhancement failed:", cleanText(error.message, 250));
-    return res.status(503).json({ error: "ترجمه و بهبود توضیح تصویر موقتاً در دسترس نیست." });
+    return res.status(503).json({ error: "ترجمه و فهم دقیق توضیح تصویر موقتاً در دسترس نیست." });
   }
 });
 
